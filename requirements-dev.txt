@@ -1,0 +1,11 @@
+# Dependencies needed to run the 37-test unit suite locally (no Docker).
+# The tests exercise the pure-Python / NumPy algorithmic cores and therefore
+# do NOT require torch, transformers, shap or mlflow.
+fastapi==0.115.6
+pydantic==2.10.4
+numpy>=1.26
+pandas>=2.1
+scikit-learn>=1.4
+lifelines>=0.29
+pytest>=8.0
+httpx>=0.27

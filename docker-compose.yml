@@ -1,0 +1,173 @@
+# =============================================================================
+# Medical AI Microservices Platform - Docker Compose
+#
+#   docker compose up --build
+#
+# Brings up:
+#   * 5 model microservices (ports 8001-8005)
+#   * API Gateway (port 8000)
+#   * PostgreSQL, Redis, MLflow, Prometheus, Grafana
+#
+# Service container names match the hostnames the gateway resolves
+# (imaging, risk_scoring, survival, nlp, interpretability, redis).
+# =============================================================================
+
+services:
+  # ----------------------------- infrastructure ----------------------------
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: medical
+      POSTGRES_PASSWORD: medical
+      POSTGRES_DB: medical_ai
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U medical -d medical_ai"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks: [medical_net]
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks: [medical_net]
+
+  mlflow:
+    image: ghcr.io/mlflow/mlflow:v2.19.0
+    command: >
+      bash -c "pip install --no-cache-dir psycopg2-binary &&
+               mlflow server
+               --backend-store-uri postgresql://medical:medical@postgres:5432/medical_ai
+               --default-artifact-root /mlflow/artifacts
+               --host 0.0.0.0 --port 5000"
+    ports:
+      - "5000:5000"
+    volumes:
+      - mlflowdata:/mlflow/artifacts
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [medical_net]
+
+  # ------------------------------- services ---------------------------------
+  imaging:
+    build: ./services/imaging
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+    ports:
+      - "8001:8001"
+    depends_on: [mlflow]
+    networks: [medical_net]
+
+  risk_scoring:
+    build: ./services/risk_scoring
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+    ports:
+      - "8002:8002"
+    depends_on: [mlflow]
+    networks: [medical_net]
+
+  survival:
+    build: ./services/survival
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+    ports:
+      - "8003:8003"
+    depends_on: [mlflow]
+    networks: [medical_net]
+
+  nlp:
+    build: ./services/nlp
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+    ports:
+      - "8004:8004"
+    depends_on: [mlflow]
+    networks: [medical_net]
+
+  interpretability:
+    build: ./services/interpretability
+    environment:
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+    ports:
+      - "8005:8005"
+    depends_on: [mlflow]
+    networks: [medical_net]
+
+  # ------------------------------- gateway ----------------------------------
+  gateway:
+    build: ./api_gateway
+    environment:
+      JWT_SECRET: change-me-in-production
+      RATE_LIMIT: "60"
+      RATE_WINDOW: "60"
+      REDIS_URL: redis://redis:6379/0
+      IMAGING_URL: http://imaging:8001
+      RISK_URL: http://risk_scoring:8002
+      SURVIVAL_URL: http://survival:8003
+      NLP_URL: http://nlp:8004
+      INTERP_URL: http://interpretability:8005
+    ports:
+      - "8000:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      imaging:
+        condition: service_started
+      risk_scoring:
+        condition: service_started
+      survival:
+        condition: service_started
+      nlp:
+        condition: service_started
+      interpretability:
+        condition: service_started
+    networks: [medical_net]
+
+  # ------------------------------ monitoring --------------------------------
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    depends_on: [gateway]
+    networks: [medical_net]
+
+  grafana:
+    image: grafana/grafana:11.2.0
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - grafanadata:/var/lib/grafana
+    depends_on: [prometheus]
+    networks: [medical_net]
+
+networks:
+  medical_net:
+    driver: bridge
+
+volumes:
+  pgdata:
+  redisdata:
+  mlflowdata:
+  grafanadata:
